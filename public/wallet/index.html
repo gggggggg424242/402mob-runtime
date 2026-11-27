@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Manage an owner-controlled Base USDC wallet and connect an agent with optional spending limits.">
+  <title>402Mob / USDC wallet</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./style.css?v=5">
+  <script type="module" src="./app.js?v=10"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to wallet</a>
+  <header><a class="brand" href="https://evidence.contact/"><span class="mark">[EC]</span><span>402MOB / WALLET<small>OWNER-CONTROLLED SIGNER</small></span></a><span class="tag">BASE / USDC</span></header>
+  <nav aria-label="Wallet navigation"><a href="#customer-wallet">01 / Your wallet</a><a href="#agent-wallet">02 / Agent wallet</a><a href="#permissions">03 / Connect agent</a><a id="activity-link" href="#activity" hidden>Activity</a><a href="https://evidence.contact/web-wallet.md">Guide ↗</a></nav>
+  <main id="main">
+    <div class="toolbar"><div><p class="eyebrow">OWNER CONSOLE</p><h1>USDC for your agent</h1><p>Connect your wallet, send USDC to the agent wallet, and give your agent a connection token.</p></div><div class="actions"><button id="refresh" type="button" hidden>Refresh</button><button id="disconnect" type="button" hidden>Disconnect signer</button></div></div>
+    <figure class="wallet-flow"><figcaption id="funds-flow-caption">WHERE USDC GOES</figcaption><pre tabindex="0" role="region" aria-labelledby="funds-flow-caption"><code>YOUR WALLET <span>-- deposit --&gt;</span> AGENT WALLET <span>-- agent purchases --&gt;</span> SELLER</code></pre></figure>
+    <p id="notice" role="status" aria-live="polite">Connect your wallet below. Open the local runtime link to create or reopen the agent wallet.</p>
+    <section id="customer-wallet" class="panel" aria-labelledby="customer-title">
+      <div class="section-head"><h2 id="customer-title">01 / Your wallet</h2><span class="tag">FROM YOUR WALLET</span></div>
+      <p>Connect a browser wallet to send USDC on Base. The agent uses a separate wallet; it cannot spend from this connected account.</p>
+      <div class="actions"><label>Browser wallet<select id="browser-wallet-select"><option value="">Detecting wallets…</option></select></label><button id="browser-wallet-connect" type="button">Connect wallet</button><button id="browser-wallet-scan" type="button">Scan again</button><button id="browser-wallet-disconnect" type="button" hidden>Disconnect wallet</button></div>
+      <p id="customer-notice" class="note" role="status" aria-live="polite">Connection requests account access only. Each deposit requires a separate confirmation in your wallet.</p>
+      <div id="customer-connected" hidden>
+        <div class="customer-details"><code id="customer-address"></code><span id="customer-network"></span><strong id="customer-usdc">—</strong></div>
+        <p id="customer-gas" class="note"></p>
+        <div class="actions"><button id="browser-wallet-refresh" type="button">Refresh wallet balance</button><button id="browser-wallet-switch" type="button" hidden>Switch to Base</button></div>
+      </div>
+    </section>
+    <div id="agent-wallet">
+    <section id="connection" class="panel" aria-labelledby="connection-title">
+      <h2 id="connection-title">02 / Open the agent wallet</h2>
+      <p>The local runtime keeps the agent wallet's key on your computer. Opening it creates a wallet if needed; existing wallets stay unchanged.</p>
+      <details id="runtime-start" class="optional-restrictions"><summary>Start the local runtime</summary>
+        <p><a href="https://evidence.contact/agent-runtime.md#install-the-runtime" target="_blank" rel="noopener noreferrer">Install with npm or direct download</a>, then run:</p>
+        <pre><code>402mob-runtime wallet web \
+  --dir "$HOME/.local/share/402mob/runtime-owner"</code></pre>
+        <p>Open the link printed in that terminal. Use its local console link if your browser blocks localhost access.</p>
+      </details>
+      <div id="signer-upgrade" class="review" hidden><p>The new connection flow needs an updated runtime. Keep the same wallet directory when upgrading.</p><div class="actions"><a href="https://evidence.contact/agent-runtime.md#upgrade-from-02x" target="_blank" rel="noopener noreferrer">Upgrade instructions</a><a id="legacy-console" target="_blank" rel="noopener noreferrer">Open this signer's local console</a></div></div>
+      <form id="connect-form" autocomplete="off">
+        <details id="connection-manual" class="optional-restrictions" open><summary>Pairing details</summary>
+          <label>Local runtime URL<input id="gateway" type="url" value="http://127.0.0.1:4032" required spellcheck="false"></label>
+          <label>Pairing code<input id="pair-code" type="password" autocomplete="off" required spellcheck="false" placeholder="mobpair_…"></label>
+        </details>
+        <button class="primary" type="submit">Open agent wallet</button>
+      </form>
+      <p class="note">The runtime link fills these details. Pairing codes last five minutes; press Enter in the runtime terminal for a new link.</p>
+    </section>
+    <section id="create-wallet" class="panel" hidden aria-labelledby="create-title">
+      <h2 id="create-title">02 / Create the agent wallet</h2>
+      <form id="create-form"><details class="optional-restrictions"><summary>Optional wallet limit</summary><label>Total spending ceiling · USDC<input id="wallet-limit" type="text" inputmode="decimal" placeholder="No limit" autocomplete="off"></label></details><button class="primary" type="submit">Create wallet</button></form>
+    </section>
+      <section id="wallet" class="panel" hidden aria-labelledby="wallet-title">
+        <div class="section-head"><h2 id="wallet-title">02 / Agent wallet</h2><span id="connection-state" class="tag">SIGNER CONNECTED</span></div>
+        <div class="wallet-balance"><span>BALANCE ON BASE</span><strong id="balance">—</strong><span>USDC</span></div>
+        <p id="balance-time" class="note">Balance has not been read.</p>
+        <div class="receive"><div><h3>Receive USDC on Base</h3><code id="wallet-address"></code><p class="note">Send native USDC on Base to this address. USDC contract: <code>0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913</code>.</p></div><button id="copy-address" type="button">Copy address</button></div>
+        <details id="wallet-controls" class="optional-restrictions"><summary>Wallet limits and accounting</summary><div class="metrics"><div><span>PENDING</span><strong id="reserved">—</strong></div><div><span>SPENT</span><strong id="spent">—</strong></div><div><span>LIMIT LEFT</span><strong id="remaining">—</strong></div></div><button id="edit-wallet-limit" type="button">Change wallet limit</button>
+        <form id="budget-form" class="review" hidden><h3 id="budget-title"></h3><label id="budget-label">New total · USDC<input id="budget-amount" inputmode="decimal" autocomplete="off"></label><p id="budget-help" class="note"></p><div class="actions"><button id="budget-submit" type="submit">Review and apply</button><button id="budget-cancel" type="button">Cancel</button></div></form>
+        <p id="wallet-context" class="note"></p>
+        <p class="note">Pending payments reserve USDC until resolved. An optional lifetime limit includes past spending and reservations.</p></details>
+      <p class="note">Deposit destination: <code id="funding-target">Open the agent wallet in step 02.</code></p>
+      <form id="funding-form" hidden autocomplete="off"><label>Deposit · USDC<input id="funding-amount" required inputmode="decimal" placeholder="0.10"></label><button type="submit">Review deposit</button></form>
+      <div id="funding-review" class="review" hidden><h3>Review the transfer</h3><pre id="funding-review-terms"></pre><p>Your wallet will request a Base USDC transfer and show its gas fee in ETH. Connected agents without a spending limit can use this deposit. Any limits you set remain in effect.</p><div class="actions"><button id="funding-confirm" type="button" class="primary">Confirm in your wallet</button><button id="funding-edit" type="button">Edit deposit</button></div></div>
+
+
+      </section>
+      <div id="funding-record" class="review" hidden><h3>Funding record</h3><p id="funding-record-text"></p><code id="funding-record-hash"></code><label id="funding-hash-input" hidden>Original or replacement hash from your wallet activity (optional if saved)<input id="funding-hash" placeholder="0x…" spellcheck="false"></label><div class="actions"><button id="funding-check" type="button">Check same transaction</button><button id="funding-new" type="button" hidden>Start another deposit</button></div><p class="note">Keep this tab open until the deposit is resolved. Check the same transaction; do not send it again while its outcome is unknown.</p></div>
+    </div>
+    <div id="permissions">
+    <p id="permissions-prerequisite" class="note setup-prerequisite">03 / Open the agent wallet to connect an agent.</p>
+    <div id="owner-panels" hidden>
+      <section id="delegations" class="panel" aria-labelledby="delegations-title">
+        <div class="section-head"><h2 id="delegations-title">03 / Connect your agent</h2><span class="tag">PRIVATE CONNECTION</span></div>
+        <p>By default, the agent can spend available USDC in this wallet, including future deposits. Set a limit only if you need one. You can revoke access at any time.</p>
+        <form id="grant-form" autocomplete="off">
+          <div class="form-grid">
+            <label>Name for this agent<input id="agent-name" required maxlength="80" value="Agent" placeholder="Agent name"></label>
+          </div>
+          <details class="optional-restrictions"><summary>Optional limits and restrictions</summary>
+            <div class="form-grid">
+              <label>Total lifetime limit · USDC<input id="total-limit" inputmode="decimal" placeholder="Use available wallet balance"></label>
+              <label>Only this seller<input id="merchant-id" spellcheck="false" placeholder="Any seller · or enter a merchant UUID"></label>
+              <label>Only this receiving address<input id="payee" spellcheck="false" placeholder="Any seller payout · or enter 0x…"></label>
+              <label>Only this service<select id="capability"><option value="">All supported services</option><option value="prepared-artifact-v1">Prepared artifacts / prepared-artifact-v1</option><option value="json-normalize-v1">JSON validation / json-normalize-v1</option><option value="text-statistics-v1">Text statistics / text-statistics-v1</option></select></label>
+              <label>Per-payment limit · USDC<input id="per-payment" inputmode="decimal" placeholder="No per-payment limit"></label>
+              <label>Expiry · your local time<input id="expires" type="datetime-local"></label>
+            </div>
+            <div class="actions"><button id="inspect-merchant" type="button">Inspect seller</button><span id="merchant-info" class="note"></span></div>
+            <p class="note">Leave a field empty to omit that restriction. Inspect seller fills its current payout address; this also restricts the recipient if kept.</p>
+          </details>
+          <button class="primary" type="submit">Review connection</button>
+        </form>
+        <div id="grant-review" class="review" hidden><h3>Confirm agent access</h3><dl id="review-terms"></dl><p>This authorizes purchases from the agent wallet. It does not give the agent access to your connected browser wallet.</p><div class="actions"><button id="confirm-grant" class="primary" type="button">Connect agent</button><button id="cancel-grant" type="button">Edit terms</button></div><p id="grant-recovery" class="note"></p></div>
+        <p class="note">Keep the connection private. Agents share the wallet balance. Revoking access stops new purchases; already signed payments may still settle.</p>
+        <div id="agent-setup" class="review" hidden><h3>Agent connection ready</h3>
+          <p>Give this private connection to your agent on the runtime's host. No configuration file is required.</p>
+          <div class="actions"><button id="copy-agent-connection" type="button" class="primary">Copy agent connection</button><button id="download-agent-connection" type="button">Export JSON (optional)</button></div>
+          <details id="connection-secret" class="optional-restrictions"><summary>View connection</summary><label>Private connection JSON<textarea id="agent-connection" readonly rows="6" spellcheck="false"></textarea></label></details>
+          <p class="note">The agent uses <code>token</code> as its bearer credential and <code>gateway</code> as its local API URL. For the CLI, load these into <code>MOB_RUNTIME_TOKEN</code> and <code>MOB_RUNTIME_GATEWAY</code> through the agent's environment or secret manager.</p>
+          <pre><code id="agent-setup-command"></code></pre><pre><code id="agent-next-command"></code></pre>
+        </div>
+        <div id="delegation-list" class="records" aria-live="polite"></div>
+      </section>
+      <section id="activity" class="panel" aria-labelledby="activity-title"><div class="section-head"><h2 id="activity-title">Recent agent work</h2><span class="tag">LATEST 50 LOCAL JOBS</span></div><p>The buyer runtime keeps the same task and payment across retries. Activity here covers this signer’s runtime jobs, not every transfer on the wallet.</p><div id="activity-list" class="records" aria-live="polite"></div></section>
+    </div>
+    </div>
+  </main>
+  <footer><span>Base USDC · local keys · optional spending limits</span><a href="https://evidence.contact/web-wallet.md">Wallet guide ↗</a><a href="https://evidence.contact/agent-runtime.md">Agent runtime ↗</a><a href="https://evidence.contact/">evidence.contact ↗</a></footer>
+</body>
+</html>

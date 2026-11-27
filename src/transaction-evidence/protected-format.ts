@@ -1,0 +1,6 @@
+import type {Address} from 'viem';
+export const termsTypes={Terms:[{name:'buyer',type:'address'},{name:'seller',type:'address'},{name:'amount',type:'uint256'},{name:'workHash',type:'bytes32'},{name:'deliveryDeadline',type:'uint256'},{name:'evaluationPeriod',type:'uint256'},{name:'correctionPeriod',type:'uint256'},{name:'resolutionDeadline',type:'uint256'},{name:'reviewPeriod',type:'uint256'},{name:'appealPeriod',type:'uint256'},{name:'appealVerifier',type:'address'},{name:'fallbackVerifier',type:'address'},{name:'appealOriginHash',type:'bytes32'},{name:'fallbackOriginHash',type:'bytes32'},{name:'verifierHash',type:'bytes32'},{name:'nonce',type:'bytes32'}]} as const;
+const identity=[{name:'jobId',type:'bytes32'},{name:'attempt',type:'uint256'},{name:'resultHash',type:'bytes32'}] as const;
+const challengeFields=[...identity,{name:'reason',type:'uint8'},{name:'evidenceHash',type:'bytes32'}] as const;
+export const actionTypes={Candidate:identity,Verdict:[...identity,{name:'valid',type:'bool'}],Accept:identity,Receipt:identity,Replica:[...identity,{name:'retainedUntil',type:'uint256'}],Challenge:challengeFields,Appeal:[...challengeFields,{name:'round',type:'uint8'},{name:'valid',type:'bool'}]} as const;
+export const domain=(contract:Address)=>({name:'402Mob Protected Work',version:'3',chainId:8453,verifyingContract:contract});
