@@ -56,6 +56,8 @@ export class BuyerIntents {
     const row=this.store.db.prepare('SELECT * FROM buyer_intents WHERE id=? AND owner=?').get(id,this.owner);
     requireThat(row,'intent_not_found');return {revision:Number(row.revision),data:record.parse(JSON.parse(String(row.data)))};
   }
+  /** Synchronous binding read; callers may already hold the wallet authority transaction. */
+  negotiationAuthorityBinding(id:string){const {revision,data}=this.read(uuid.parse(id));return {revision,input:data.input,dispatch:data.dispatch,task:data.task};}
   private mutable(id:string,revision:number){
     this.runtime.wallet.assertActive(this.owner);const row=this.read(id);
     requireThat(row.revision===revision,'intent_revision_conflict');requireThat(!row.data.task,'intent_execution_bound');

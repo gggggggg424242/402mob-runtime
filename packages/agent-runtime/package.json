@@ -1,6 +1,6 @@
 {
   "name": "402mob-runtime",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Owner-controlled Base USDC delegation and recoverable buyer/seller workflows",
   "license": "MIT",
   "type": "module",
@@ -23,6 +23,7 @@
     "LICENSE",
     "THIRD-PARTY-NOTICES.txt",
     "checks/",
+    "guides/",
     "SOURCE.json"
   ],
   "publishConfig": {
@@ -36,5 +37,11 @@
   },
   "bugs": {
     "url": "https://github.com/gggggggg424242/402mob/issues"
+  },
+  "exports": {
+    "./tools": {
+      "types": "./dist/runtime/agent-tools.d.ts",
+      "import": "./dist/runtime/agent-tools.js"
+    }
   }
 }

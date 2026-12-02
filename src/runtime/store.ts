@@ -64,6 +64,30 @@ export class RuntimeStore {
       requireThat(canonical(this.get('identity')) === canonical(identity), 'runtime_identity_mismatch');
       this.db.exec('CREATE INDEX IF NOT EXISTS runtime_events_job_sequence ON events(job,sequence)');
       this.db.exec('CREATE TABLE IF NOT EXISTS buyer_intents(id TEXT PRIMARY KEY,owner TEXT NOT NULL,revision INTEGER NOT NULL,data TEXT NOT NULL,task_id TEXT UNIQUE)');
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS runtime_purchase_stops(task_id TEXT PRIMARY KEY REFERENCES jobs(id),owner TEXT NOT NULL,request_id TEXT NOT NULL,at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS runtime_purchase_stop_requests(owner TEXT NOT NULL,request_id TEXT NOT NULL,task_id TEXT NOT NULL REFERENCES jobs(id),request TEXT NOT NULL,decision TEXT NOT NULL,stopped_now INTEGER NOT NULL,PRIMARY KEY(owner,request_id));
+        CREATE INDEX IF NOT EXISTS runtime_purchase_stop_counts ON runtime_purchase_stop_requests(stopped_now,task_id);
+        CREATE TABLE IF NOT EXISTS runtime_observer_connections(id TEXT PRIMARY KEY,token_hash TEXT UNIQUE NOT NULL,request TEXT NOT NULL,body TEXT NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS runtime_notification_subscriptions(id TEXT PRIMARY KEY,owner TEXT NOT NULL,config TEXT NOT NULL,digest TEXT NOT NULL,next_at INTEGER NOT NULL,observed_at INTEGER,error TEXT,stopped INTEGER NOT NULL DEFAULT 0,resync INTEGER NOT NULL DEFAULT 0,observation_token TEXT);
+        CREATE TABLE IF NOT EXISTS runtime_notifications(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,subscription_id TEXT NOT NULL REFERENCES runtime_notification_subscriptions(id),body TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,lease_until INTEGER NOT NULL DEFAULT 0,available_at INTEGER NOT NULL,delivery_token TEXT,acknowledged INTEGER NOT NULL DEFAULT 0);
+        CREATE INDEX IF NOT EXISTS runtime_notifications_pending ON runtime_notifications(subscription_id,acknowledged,available_at);
+        CREATE TABLE IF NOT EXISTS seller_sales(task_id TEXT PRIMARY KEY REFERENCES jobs(id),transaction_hash TEXT UNIQUE,operation_id TEXT UNIQUE,body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS purchase_session_observations(intent_id TEXT PRIMARY KEY REFERENCES buyer_intents(id),owner TEXT NOT NULL,digest TEXT NOT NULL,negotiations TEXT NOT NULL,observed_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS purchase_session_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,intent_id TEXT NOT NULL REFERENCES buyer_intents(id),owner TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS purchase_session_event_lookup ON purchase_session_events(intent_id,sequence);
+        CREATE TABLE IF NOT EXISTS recurring_purchases(id TEXT PRIMARY KEY,owner TEXT NOT NULL,config TEXT NOT NULL,baseline TEXT NOT NULL,state TEXT NOT NULL,revision INTEGER NOT NULL,next_check INTEGER NOT NULL,last_blocker TEXT);
+        CREATE TABLE IF NOT EXISTS recurring_occurrences(agreement_id TEXT NOT NULL REFERENCES recurring_purchases(id),owner TEXT NOT NULL,slot INTEGER NOT NULL,task_id TEXT UNIQUE NOT NULL,body TEXT NOT NULL,PRIMARY KEY(agreement_id,slot));
+        CREATE TABLE IF NOT EXISTS recurring_occurrence_expirations(task_id TEXT PRIMARY KEY REFERENCES recurring_occurrences(task_id),expired_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS recurring_controls(agreement_id TEXT NOT NULL REFERENCES recurring_purchases(id),owner TEXT NOT NULL,request_id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(owner,request_id));
+        CREATE TABLE IF NOT EXISTS runtime_authority_challenges(id TEXT PRIMARY KEY,negotiation_id TEXT NOT NULL,body TEXT NOT NULL,proof TEXT,receipt TEXT);
+        CREATE INDEX IF NOT EXISTS runtime_authority_challenges_negotiation ON runtime_authority_challenges(negotiation_id);
+        CREATE TABLE IF NOT EXISTS runtime_authority_proofs(id TEXT PRIMARY KEY,owner TEXT NOT NULL,intent_id TEXT NOT NULL,challenge_id TEXT UNIQUE NOT NULL,input_hash TEXT NOT NULL,body TEXT NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS workflow_attributions(owner TEXT NOT NULL,kind TEXT NOT NULL,target_id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(owner,kind,target_id));
+        CREATE TABLE IF NOT EXISTS purchase_ledger_times(job TEXT PRIMARY KEY,created_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS exchange_attempt_reports(intent_id TEXT NOT NULL REFERENCES buyer_intents(id),owner TEXT NOT NULL,sequence INTEGER NOT NULL,request_id TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL,observed TEXT NOT NULL,PRIMARY KEY(intent_id,sequence),UNIQUE(owner,request_id));
+        CREATE TABLE IF NOT EXISTS purchase_session_feedback(intent_id TEXT PRIMARY KEY REFERENCES buyer_intents(id),owner TEXT NOT NULL,request_id TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL);
+      `);
       requireThat(Object.values(this.db.prepare('PRAGMA quick_check').get() ?? {})[0] === 'ok', 'runtime_corrupt');
     } catch (error) { this.db.close(); throw error; }
   }

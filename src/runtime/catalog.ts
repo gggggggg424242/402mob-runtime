@@ -30,7 +30,7 @@ export const resourceResults = z.object({ items: z.array(z.object({ merchant: me
 
 export class RuntimeCatalog {
   readonly http: RuntimeHttp;
-  constructor(readonly wallet: DelegatedWallet, fetcher: typeof fetch = fetch) { this.http = new RuntimeHttp(wallet.origin, fetcher); }
+  constructor(readonly wallet: DelegatedWallet, fetcher: typeof fetch = fetch) { this.http = new RuntimeHttp(wallet.origin, fetcher, undefined, wallet.clock); }
   async lookup(input: unknown) {
     const q=lookupInput.parse(input), result=await this.http.json('/v1/resource-lookup',lookupOutput,q);
     const keys=new Set<string>();
@@ -72,14 +72,30 @@ export class RuntimeCatalog {
   async inspect(merchantId: string, offerId: string) {
     return (await this.readOffer(merchantId, offerId)).resource;
   }
+  /** Resolve only within the explicitly authorized series, then inspect exact checkout terms. */
+  async latestInSeries(merchantId:string, anchorOfferId:string, seriesId:string) {
+    uuid.parse(merchantId);uuid.parse(anchorOfferId);uuid.parse(seriesId);
+    const latest=await this.http.json(`/v1/merchants/${merchantId}/offers/${anchorOfferId}/latest`,z.object({merchant:z.object({id:uuid}),offer:z.object({id:uuid,merchantId:uuid,seriesId:uuid,version:offer.shape.version,active:z.literal(true)})}));
+    requireThat(latest.merchant.id===merchantId&&latest.offer.merchantId===merchantId&&latest.offer.seriesId===seriesId,'recurring_series_mismatch');
+    const resource=await this.inspect(merchantId,latest.offer.id);
+    requireThat(resource.terms.version===latest.offer.version,'recurring_version_changed');
+    return resource;
+  }
   private async readOffer(merchantId: string, offerId: string) {
     uuid.parse(merchantId); uuid.parse(offerId);
     // The exact-offer share stays bounded even when the merchant's complete catalog does not.
     const raw = await this.http.json(`/v1/merchants/${merchantId}/offers/${offerId}/share`, z.object({ schema: z.enum(['402mob.checkout-share.v3', '402mob.checkout-share.v4']), origin: z.string(), offer: z.record(z.string(), z.unknown()), id: digest }).strict());
-    requireThat(raw.origin === this.http.origin && sha256(JSON.stringify({ schema: raw.schema, origin: raw.origin, offer: raw.offer })) === raw.id, 'share_terms_changed');
+    return inspectCheckoutShare(raw,this.http.origin,merchantId,offerId);
+  }
+}
+
+/** One normalization/validation path for gateway inspection and public browser drafts. */
+export function inspectCheckoutShare(value:unknown,origin:string,merchantId:string,offerId:string){
+    const raw=z.object({schema:z.enum(['402mob.checkout-share.v3','402mob.checkout-share.v4']),origin:z.string(),offer:z.record(z.string(),z.unknown()),id:digest}).strict().parse(value);
+    requireThat(raw.origin === origin && sha256(JSON.stringify({ schema: raw.schema, origin: raw.origin, offer: raw.offer })) === raw.id, 'share_terms_changed');
     const terms = resourceTerms.extend({ version: offer.shape.version }).parse(Object.fromEntries(Object.entries(raw.offer).filter(([key]) => !['amountUSDC', 'resultSizeKnownBeforePayment', 'checkout'].includes(key))));
     requireThat(terms.merchantId === merchantId && terms.offerId === offerId && terms.asset.toLowerCase() === USDC.toLowerCase() &&
-      raw.offer.checkout === `${this.http.origin}/v1/merchants/${merchantId}/offers/${offerId}/checkout` && raw.offer.resultSizeKnownBeforePayment === false &&
+      raw.offer.checkout === `${origin}/v1/merchants/${merchantId}/offers/${offerId}/checkout` && raw.offer.resultSizeKnownBeforePayment === false &&
       raw.offer.amountUSDC === `${BigInt(terms.amountAtomic) / 1000000n}.${String(BigInt(terms.amountAtomic) % 1000000n).padStart(6, '0')}`, 'offer_terms_mismatch');
     requireThat(raw.schema === '402mob.checkout-share.v4' ? Boolean(terms.purchaseDecision && terms.offerTermsHash) : !terms.purchaseDecision && !terms.offerTermsHash, 'offer_terms_mismatch');
     if (terms.purchaseDecision || terms.offerTermsHash) {
@@ -87,5 +103,4 @@ export class RuntimeCatalog {
       requireThat(terms.purchaseDecision && offerTermsHash === sha256(canonical({ schema: '402mob.offer-terms.v1', ...document })), 'offer_terms_mismatch');
     }
     return { resource: inspectedResource.parse({ terms, termsHash: sha256(canonical(terms)) }), shareId: raw.id };
-  }
 }

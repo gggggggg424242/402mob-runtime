@@ -1,3 +1,5 @@
+import {retryAdvice} from './retry-advice.js';
+import {taskRetryDetails} from './actions.js';
 import {descriptorHash} from './service-descriptors.js';
 import {adapterId,jsonInput,serviceAdapter,checkAdapterNegotiation} from './service-adapters.js';
 import { intentTaskDeadline } from './intent-binding.js';
@@ -9,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { USDC, requirementsSchema } from '../payments.js';
 import { RuntimeCore, type Context, type Profile, type Transition } from './core.js';
 import { DelegatedWallet } from './wallet.js';
-import { RuntimeHttp, RemoteHttpFault } from './http.js';
+import { RuntimeHttp, RemoteHttpFault, rateLimitAwareFetch } from './http.js';
 import { address, amount, canonical, date, digest, requireThat, RuntimeFault, sha256, toAtomic, uuid } from './common.js';
 import { challenge, grantMessage, proof, quote, quoteChallenge, quoteHash, ticketResponse, unexpired, type Ticket } from './protocol.js';
 import { textInput } from './text-statistics.js';
@@ -21,7 +23,7 @@ export const workBuyerTask = z.object({ id: uuid, descriptorHash:digest.optional
   merchantId: uuid.optional().describe('Choose the seller for this task. Required unless the delegation fixes a merchant.') }).strict().superRefine((v,c)=>{if(!serviceAdapter(v.capability).input.safeParse(v.input).success)c.addIssue({code:'custom',path:['input'],message:'Input must match the selected capability.'});}).meta({anyOf:[{properties:{capability:{enum:['text-statistics-v1']},input:{type:'object',required:['text'],properties:{text:{type:'string'}},additionalProperties:false}}},{required:['capability'],properties:{capability:{const:'json-normalize-v1'},input:{type:'object',required:['json']}}}]});
 export const buyerTask = z.union([workBuyerTask, artifactTask]);
 export const buyerView = z.object({ id: uuid, kind: z.literal('prepared_artifact').optional(), offerId: uuid.optional(), merchantId: uuid, status: z.enum(['active', 'complete', 'rejected', 'needs_attention']), stage: z.enum(['create', 'bind', 'quote', 'pay', 'result', 'receipt', 'done']),
-  error: z.string().nullable(), nextAt: z.number().int().nonnegative(), ticketId: uuid.nullable(), operationId: uuid.nullable(),
+  retryAt: z.iso.datetime().nullable().optional(), retryAdvice: retryAdvice.optional(), error: z.string().nullable(), nextAt: z.number().int().nonnegative(), ticketId: uuid.nullable(), operationId: uuid.nullable(),
   payment: z.enum(['not_authorized', 'reserved', 'signed', 'settled']), transaction: z.string().regex(/^0x[0-9a-fA-F]{64}$/).nullable(), receiptRecorded: z.boolean(),
   verdict: z.enum(['accepted', 'disputed']).nullable(), result: z.unknown().nullable(), resultBase64: z.string().max(65536).nullable(), resultHash: digest.nullable() }).strict();
 const taskInput = workBuyerTask.safeExtend({ delegation: uuid, deadline: date, targetMerchantId: uuid.optional() }).strict();
@@ -39,8 +41,8 @@ export class BuyerRuntime implements Profile {
   readonly catalog: RuntimeCatalog;
   readonly evidence:TransactionEvidenceClient;
   constructor(readonly wallet: DelegatedWallet, fetcher: typeof fetch = fetch, readonly model?: ModelGate) {
-    this.evidence=new TransactionEvidenceClient({baseUrl:wallet.origin,fetch:fetcher});
-    this.core = new RuntimeCore(wallet.store, wallet.clock); this.http = new RuntimeHttp(wallet.origin, fetcher); this.artifacts = new ArtifactRuntime(wallet, fetcher, model); this.catalog = this.artifacts.catalog;
+    this.evidence=new TransactionEvidenceClient({baseUrl:wallet.origin,fetch:rateLimitAwareFetch(fetcher,wallet.clock)});
+    this.core = new RuntimeCore(wallet.store, wallet.clock); this.http = new RuntimeHttp(wallet.origin, fetcher, undefined, wallet.clock); this.artifacts = new ArtifactRuntime(wallet, fetcher, model); this.catalog = this.artifacts.catalog;
   }
   create(delegation: string, input: unknown) {
     const parsed = buyerTask.parse(input);
@@ -71,7 +73,7 @@ export class BuyerRuntime implements Profile {
     const target = taskInput.parse(j.input).targetMerchantId ?? this.wallet.policy(delegation).policy.merchantId;
     let result: unknown = null;
     if (s.resultBase64) try { result = JSON.parse(Buffer.from(s.resultBase64, 'base64').toString('utf8')) as unknown; } catch { /* A malformed delivered JSON result remains disputed. */ }
-    return buyerView.parse({ id, merchantId: target, status: j.status, stage: s.stage, error: j.error, nextAt: j.nextAt, ticketId: s.ticketId ?? null,
+    return buyerView.parse({ ...taskRetryDetails(j), id, merchantId: target, status: j.status, stage: s.stage, error: j.error, nextAt: j.nextAt, ticketId: s.ticketId ?? null,
       operationId: s.operationId ?? null, payment: this.wallet.reservation(id)?.status ?? 'not_authorized', transaction: this.wallet.reservation(id)?.transaction ?? null,
       receiptRecorded: s.stage === 'done' && !!s.verdict,
       verdict: s.verdict ?? null, result, resultBase64: s.resultBase64 ?? null, resultHash: s.resultHash ?? null });

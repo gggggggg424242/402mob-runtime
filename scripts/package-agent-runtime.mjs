@@ -4,7 +4,7 @@ import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { buildRuntime } from '../deploy/build-runtime.mjs';
+import { buildRuntime, buildRuntimeToolTypes } from '../deploy/build-runtime.mjs';
 import { runtimeSource } from '../deploy/runtime-source.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -13,10 +13,11 @@ assert.equal(Object.keys(descriptor.dependencies ?? {}).length, 0, 'Consumer arc
 const directory = mkdtempSync(join(tmpdir(), '402mob-runtime-pack-'));
 try {
   const bundle = await buildRuntime(root);
+  const agentTools = await buildRuntime(root, 'src/runtime/agent-tools.ts');
   const recovery = await buildRuntime(root, 'src/runtime/recovery-check.ts');
   // Retain full license notices for every third-party package included in the bundle.
   const packages = new Map();
-  for (const file of Object.keys({ ...bundle.metafile.inputs, ...recovery.metafile.inputs })) {
+  for (const file of Object.keys({ ...bundle.metafile.inputs, ...recovery.metafile.inputs, ...agentTools.metafile.inputs })) {
     if (!/(^|\/)node_modules\//.test(file)) continue;
     let dir = dirname(join(root, file));
     let found = false;
@@ -37,15 +38,20 @@ try {
     bundledDependencies.push({ name: pkg.name, version: pkg.version, license: pkg.license ?? null });
     notices.push(`${pkg.name}@${pkg.version}\n${licenses.map(f => readFileSync(join(dir, f.name), 'utf8')).join('\n')}`);
   }
-  const files = ['bin/402mob-runtime', 'dist/runtime/cli.js', 'THIRD-PARTY-NOTICES.txt', 'checks/recovery.mjs', 'checks/block-network.cjs', 'SOURCE.json'];
+  const files = ['bin/402mob-runtime', 'dist/runtime/cli.js', 'dist/runtime/agent-tools.js', 'dist/runtime/agent-tools.d.ts', 'THIRD-PARTY-NOTICES.txt', 'checks/recovery.mjs', 'checks/block-network.cjs', 'SOURCE.json'];
   mkdirSync(join(directory, 'checks'));
+  mkdirSync(join(directory, 'guides'));
+  files.push('guides/prepared-exchange.md');
+  copyFileSync(join(root, 'public/prepared-exchange.md'), join(directory, 'guides/prepared-exchange.md'));
   writeFileSync(join(directory, 'checks/recovery.mjs'), recovery.outputFiles[0].contents);
   copyFileSync(join(root, 'packages/agent-runtime/checks/block-network.cjs'), join(directory, 'checks/block-network.cjs'));
-  const source = await runtimeSource(root, [bundle, recovery]);
+  const source = await runtimeSource(root, [bundle, recovery, agentTools]);
   writeFileSync(join(directory, 'SOURCE.json'), JSON.stringify(source, null, 2) + '\n');
   mkdirSync(join(directory, 'dist/runtime'), { recursive: true });
   mkdirSync(join(directory, 'bin'));
   writeFileSync(join(directory, 'dist/runtime/cli.js'), bundle.outputFiles[0].contents);
+  writeFileSync(join(directory, 'dist/runtime/agent-tools.js'), agentTools.outputFiles[0].contents);
+  writeFileSync(join(directory,'dist/runtime/agent-tools.d.ts'),buildRuntimeToolTypes(root));
   writeFileSync(join(directory, 'bin/402mob-runtime'), "#!/usr/bin/env node\nimport '../dist/runtime/cli.js';\n", { mode: 0o755 });
   writeFileSync(join(directory, 'THIRD-PARTY-NOTICES.txt'), notices.join('\n\n========================================\n\n'));
   for (const file of ['index.html', 'app.js', 'browser-wallet.js', 'metamask.js', 'style.css', 'favicon.svg']) {

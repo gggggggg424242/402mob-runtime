@@ -40,7 +40,9 @@ export async function runWalletWeb(store: RuntimeStore, chain: ChainReader, sett
       await new Promise<void>(resolve => setTimeout(resolve, 1000));
     }
   } finally {
+    agent.beginMcpShutdown();
     input?.close(); process.stdin.pause(); owner.invalidateSessions();
     await Promise.all(servers.map(server => new Promise<void>(resolve => { server.close(() => resolve()); server.closeIdleConnections(); })));
+    await agent.drainMcp();
   }
 }

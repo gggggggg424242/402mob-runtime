@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { builtinModules } from 'node:module';
-import { readFileSync, realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, realpathSync, mkdtempSync, rmSync } from 'node:fs';
+import {tmpdir} from 'node:os';
+import {execFileSync} from 'node:child_process';
+import { resolve, join } from 'node:path';
 
 /** The packer and deployment preflight use the same fresh source build. No dist input. */
 export async function buildRuntime(root, entry = 'src/runtime/cli.ts') {
@@ -49,4 +51,11 @@ export function publicationSnapshot(contents) {
     contents = contents.replace(pattern, replacement);
   }
   return contents;
+}
+
+export function buildRuntimeToolTypes(root){
+  const directory=mkdtempSync(join(tmpdir(),'402mob-tool-types-'));
+  try{execFileSync(join(root,'node_modules/.bin/tsc'),['-p',join(root,'tsconfig.json'),'--emitDeclarationOnly','--outDir',directory],{cwd:root,stdio:'pipe'});
+    return readFileSync(join(directory,'runtime/agent-tools.d.ts'));
+  }finally{rmSync(directory,{recursive:true,force:true});}
 }

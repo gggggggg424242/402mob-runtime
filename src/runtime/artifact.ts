@@ -1,3 +1,4 @@
+import {taskRetryDetails} from './actions.js';
 import { intentTaskDeadline } from './intent-binding.js';
 import { z } from 'zod';
 import { RuntimeCore, type Context, type Transition } from './core.js';
@@ -19,7 +20,7 @@ const state = z.object({ stage: z.enum(['create', 'pay', 'result', 'receipt', 'd
 /** Prepared-result adapter uses the same wallet reservations and core journal as fresh work. */
 export class ArtifactRuntime {
   readonly core: RuntimeCore; readonly http: RuntimeHttp; readonly catalog: RuntimeCatalog;
-  constructor(readonly wallet: DelegatedWallet, fetcher: typeof fetch = fetch, readonly model?: ModelGate) { this.core = new RuntimeCore(wallet.store, wallet.clock); this.http = new RuntimeHttp(wallet.origin, fetcher); this.catalog = new RuntimeCatalog(wallet, fetcher); }
+  constructor(readonly wallet: DelegatedWallet, fetcher: typeof fetch = fetch, readonly model?: ModelGate) { this.core = new RuntimeCore(wallet.store, wallet.clock); this.http = new RuntimeHttp(wallet.origin, fetcher, undefined, wallet.clock); this.catalog = new RuntimeCatalog(wallet, fetcher); }
   create(delegation: string, value: unknown) {
     const task = artifactTask.parse(value), old = this.core.get(task.id);
     const intentDeadline=intentTaskDeadline(this.wallet,delegation,task,Boolean(old));
@@ -38,7 +39,7 @@ export class ArtifactRuntime {
     const j = this.core.get(id); requireThat(j && j.owner === delegation, 'job_not_found');
     const task = savedTask.parse(j.input), s = state.parse(j.state); let result: unknown = null;
     if (s.resultBase64) { const text = Buffer.from(s.resultBase64, 'base64').toString('utf8'); try { result = s.terms?.contentType === 'application/json' ? JSON.parse(text) : text; } catch { result = text; } }
-    return { id, kind: 'prepared_artifact' as const, offerId: task.offerId, merchantId: task.merchantId, status: j.status, stage: s.stage, error: j.error, nextAt: j.nextAt,
+    return { ...taskRetryDetails(j), id, kind: 'prepared_artifact' as const, offerId: task.offerId, merchantId: task.merchantId, status: j.status, stage: s.stage, error: j.error, nextAt: j.nextAt,
       ticketId: null, operationId: s.operationId ?? null, payment: this.wallet.reservation(id)?.status ?? 'not_authorized', transaction: this.wallet.reservation(id)?.transaction ?? null,
       receiptRecorded: s.stage === 'done', verdict: s.stage === 'done' ? 'accepted' as const : null, result, resultBase64: s.resultBase64 ?? null, resultHash: s.resultHash ?? null };
   }

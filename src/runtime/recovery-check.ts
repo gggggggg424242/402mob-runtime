@@ -14,13 +14,20 @@ import { DelegatedWallet } from './wallet.js';
 import { BuyerRuntime } from './buyer.js';
 import { canonical, sha256 } from './common.js';
 import { NETWORK, USDC } from '../payments.js';
+import {executeCommand} from './commands.js';
+import {retrieveAndSave} from './result-files.js';
+import {lookupOutput} from '../resource-lookup-schema.js';
 
-type Input = { taskId: string; merchantId: string; offerId: string; operationId: string; receiptId: string; delegation: string; now: number };
+type Input = { intentId:string; taskId: string; merchantId: string; offerId: string; operationId: string; receiptId: string; delegation: string; now: number };
 type Ledger = { payments: number; receipts: number; payment?: string; key?: string; operationId?: string; receiptId?: string };
 const origin = 'https://fixture.invalid', transaction = '0x' + 'a'.repeat(64), proof = 'b'.repeat(64);
 const result = Buffer.from('{"fixture":"process-recovery"}');
 const resultHash = sha256(result);
 const seller = '0x1111111111111111111111111111111111111111';
+function fixtureTerms(input:Input){
+ return {merchantId:input.merchantId,offerId:input.offerId,version:'1.0.0',title:'Recovery fixture',description:'Mock only',payee:seller,network:NETWORK as typeof NETWORK,asset:USDC,amountAtomic:'10000',contentType:'application/json' as const,
+ artifact:{algorithm:'sha256-private-proof-v1' as const,commitment:sha256(Buffer.concat([Buffer.from('402mob.artifact-commitment.v1\n'),Buffer.from(proof,'hex'),result])),sizeUpperBound:1024}};
+}
 async function child(directory: string, cut: string, restarted: boolean) {
   const input: Input = JSON.parse(readFileSync(join(directory, 'input.json'), 'utf8'));
   let now = input.now + (restarted ? 121000 : 0); // Explicit fixture clock expires the dead process's 120s lease.
@@ -31,9 +38,7 @@ async function child(directory: string, cut: string, restarted: boolean) {
     assert.equal(transfer.transaction, transaction); assert.equal(transfer.to, seller); assert.equal(transfer.amount, '10000');
     assert.equal(readLedger().payments, 1);
   } }, () => now);
-  const terms = { merchantId: input.merchantId, offerId: input.offerId, version:'1.0.0', title:'Recovery fixture', description:'Mock only',
-    payee:seller, network:NETWORK as typeof NETWORK, asset:USDC, amountAtomic:'10000', contentType:'application/json' as const,
-    artifact: { algorithm:'sha256-private-proof-v1' as const, commitment:sha256(Buffer.concat([Buffer.from('402mob.artifact-commitment.v1\n'), Buffer.from(proof,'hex'), result])), sizeUpperBound:1024 } };
+  const terms = fixtureTerms(input);
   const task = {kind:'prepared_artifact' as const, id:input.taskId, merchantId:input.merchantId, offerId:input.offerId, termsHash:sha256(canonical(terms)), maxPriceUSDC:'0.01'};
   const checkout = `/v1/merchants/${input.merchantId}/offers/${input.offerId}/checkout`;
   const requirement = {scheme:'exact',network:NETWORK,amount:'10000',asset:USDC,payTo:seller,maxTimeoutSeconds:300,extra:{name:'USD Coin',version:'2'}};
@@ -70,7 +75,10 @@ async function child(directory: string, cut: string, restarted: boolean) {
   try {
     const buyer = new BuyerRuntime(wallet, fetcher);
     buyer.catalog.inspect = async () => ({terms,termsHash:task.termsHash});
-    buyer.create(input.delegation, task); // Exact retained task, including on restart.
+    const call=(name:string,args:unknown)=>executeCommand(name,args,{buyer,principal:input.delegation});
+    const retained=await call('get_intent',{id:input.intentId}) as {task:typeof task};
+    assert.deepEqual(retained.task,task);
+    await call('submit_task',{task:retained.task}); // Exact retained task, including on restart.
     for(let i=0;i<10;i++) {
       const job=await buyer.tick(task.id);
       assert.notEqual(job.status,'needs_attention',job.error ?? '');
@@ -81,7 +89,11 @@ async function child(directory: string, cut: string, restarted: boolean) {
     assert.equal(view.status,'complete'); assert.equal(view.receiptRecorded,true); assert.equal(view.operationId,input.operationId);
     assert.equal(wallet.reservation(task.id)?.status,'settled');
     const ledger=readLedger(); assert.equal(ledger.payments,1); assert.equal(ledger.receipts,1);
-    process.send!({type:'complete', taskId:task.id,operationId:view.operationId,receiptId:ledger.receiptId,payments:ledger.payments,receipts:ledger.receipts});
+    const saved=await retrieveAndSave(call,task.id,join(directory,'results'));
+    assert.deepEqual(readFileSync(saved.path),result);
+    assert.equal(saved.merchantId,input.merchantId);assert.equal(saved.offerId,input.offerId);
+    assert.equal((await retrieveAndSave(call,task.id,join(directory,'results'))).reused,true);
+    process.send!({type:'complete', taskId:task.id,operationId:view.operationId,receiptId:ledger.receiptId,payments:ledger.payments,receipts:ledger.receipts,fileSaved:true,sha256:saved.sha256,merchantId:saved.merchantId,offerId:saved.offerId});
   } finally { store.close(); process.disconnect?.(); }
 }
 async function runCase(cut: string) {
@@ -103,8 +115,20 @@ async function runCase(cut: string) {
     DelegatedWallet.initialize(store,{origin,maxTotalUSDC:null});
     const wallet=new DelegatedWallet(store,{balance:async()=>1000000n,confirmTransfer:async()=>{}});
     const delegation=wallet.grant({name:'Mock recovery fixture'},randomUUID()).id;
-    store.close();
-    const input:Input={taskId:randomUUID(),merchantId:randomUUID(),offerId:randomUUID(),operationId:randomUUID(),receiptId:randomUUID(),delegation,now:Date.now()};
+    const input:Input={intentId:randomUUID(),taskId:randomUUID(),merchantId:randomUUID(),offerId:randomUUID(),operationId:randomUUID(),receiptId:randomUUID(),delegation,now:Date.now()};
+    try{
+      const buyer=new BuyerRuntime(wallet,async()=>{throw Error('Unexpected rehearsal network request');});
+      const terms=fixtureTerms(input),resource={terms,termsHash:sha256(canonical(terms))};
+      buyer.catalog.inspect=async()=>resource;
+      buyer.catalog.lookup=async()=>lookupOutput.parse({protocol:'402mob.resource-lookup.v1',authorizesPayment:false,matching:'deterministic_keyword_overlap',outcome:'candidates',items:[{kind:'prepared',merchantId:input.merchantId,merchantName:'Fixture seller',offerId:input.offerId,capability:null,version:'1.0.0',title:terms.title,description:terms.description,priceUSDC:'0.01',formats:['application/json'],publishedAt:new Date(input.now).toISOString(),purchaseDecision:null,matchedTerms:['recovery'],unmatchedTerms:[],reasons:['keyword'],gaps:[],nextStep:{action:'inspect_offer',method:'GET',path:`/v1/merchants/${input.merchantId}/offers/${input.offerId}/share`,guide:'/agent-runtime.md#agent-tool-workflow'}}],coverage:{preparedScanned:1,workersScanned:0,truncated:false,moreMatches:false},nextStep:'inspect_candidates'});
+      const call=(name:string,args:unknown)=>executeCommand(name,args,{buyer,principal:delegation});
+      await call('start_exchange',{id:input.intentId,need:'Recovery fixture',maxPriceUSDC:'0.01'});
+      await call('lookup_intent',{id:input.intentId,expectedRevision:0});
+      await call('select_intent_candidate',{id:input.intentId,expectedRevision:1,merchantId:input.merchantId,offerId:input.offerId});
+      const prepared=await call('prepare_intent_task',{id:input.intentId,expectedRevision:2}) as {task:{id:string}};
+      input.taskId=prepared.task.id;
+      const readiness=await call('check_task',{task:prepared.task}) as {status:string};assert.equal(readiness.status,'ready');
+    }finally{store.close();}
     writeNewPrivate(join(directory,'input.json'),input); writeNewPrivate(join(directory,'ledger.json'),{payments:0,receipts:0});
     const before=await run(false), after=await run(true);
     assert.equal(before.taskId,after.taskId); assert.equal(before.operationId,after.operationId);

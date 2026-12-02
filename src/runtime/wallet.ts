@@ -73,16 +73,47 @@ export class DelegatedWallet {
       return result;
     });
   }
+  /** Trusted local workflow modules persist spending authority under the wallet restore guard. Not an agent signing API. */
+  commitAuthorityChange<T>(fn: () => T): T { return this.mutate(fn); }
+  /** Read-only restore-guard check before reporting live delegated authority. */
+  assertAuthorityIntegrity(): void { this.store.snapshot(() => this.assertAnchor()); }
   private webToken(id: string) {
+    const generation = this.connectionGeneration(id);
     return 'mobrt_' + createHmac('sha256', Buffer.from(this.config.privateKey.slice(2), 'hex'))
-      .update('402mob.owner-web.delegation.v1\0' + id).digest('hex');
+      .update(generation === null ? '402mob.owner-web.delegation.v1\0' + id
+        : '402mob.owner-web.delegation.v2\0' + id + '\0' + generation).digest('hex');
+  }
+  /** Owner-only revision; a replacement credential never changes the delegation identity. */
+  connectionGeneration(id: string): string | null {
+    uuid.parse(id);
+    return uuid.nullable().parse(this.store.get('connection-generation:' + id) ?? null);
+  }
+  rotateConnection(id: string, input: unknown) {
+    uuid.parse(id);
+    const change = z.object({ requestId: uuid, expectedGeneration: uuid.nullable() }).strict().parse(input);
+    return this.mutate(() => {
+      const grant = this.policy(id); requireThat(!grant.revoked, 'delegation_revoked');
+      const key = 'connection-rotation:' + change.requestId, terms = canonical({ id, ...change });
+      const saved = this.store.get<string>(key), current = this.connectionGeneration(id);
+      if (saved !== undefined) {
+        requireThat(saved === terms, 'connection_request_conflict');
+        requireThat(current === change.requestId, 'connection_rotation_superseded');
+      } else {
+        requireThat(current === change.expectedGeneration, 'connection_revision_conflict');
+        this.store.put('connection-generation:' + id, change.requestId);
+        this.store.db.prepare('UPDATE delegations SET token_hash=? WHERE id=?').run(sha256(this.webToken(id)), id);
+        this.store.put(key, terms);
+      }
+      return { id, token: this.webToken(id), wallet: this.address, policy: grant.policy };
+    });
   }
   /** An owner-supplied request ID makes browser retries recover the same credential. */
   grant(input: unknown, requestId?: string) {
     const policy = delegationPolicy.parse(input);
     const id = requestId === undefined ? randomUUID() : uuid.parse(requestId);
-    const token = requestId === undefined ? 'mobrt_' + randomBytes(32).toString('hex') : this.webToken(id);
+    let token = '';
     this.mutate(() => {
+      token = requestId === undefined ? 'mobrt_' + randomBytes(32).toString('hex') : this.webToken(id);
       const saved = this.store.db.prepare('SELECT * FROM delegations WHERE id=?').get(id);
       if (saved) {
         const original = this.store.get<string>('grant-original:' + id) ?? String(saved.policy);
@@ -98,9 +129,12 @@ export class DelegatedWallet {
     return { id, token, wallet: this.address, policy: this.policy(id).policy };
   }
   recoverCredential(id: string) {
-    uuid.parse(id); const row = this.store.db.prepare('SELECT token_hash FROM delegations WHERE id=?').get(id), grant = this.policy(id), token = this.webToken(id);
-    requireThat(row?.token_hash === sha256(token), 'credential_not_recoverable'); requireThat(!grant.revoked, 'delegation_revoked');
-    return { id, token, wallet: this.address, policy: grant.policy };
+    return this.store.snapshot(() => {
+      this.assertAnchor();
+      uuid.parse(id); const row = this.store.db.prepare('SELECT token_hash FROM delegations WHERE id=?').get(id), grant = this.policy(id), token = this.webToken(id);
+      requireThat(row?.token_hash === sha256(token), 'credential_not_recoverable'); requireThat(!grant.revoked, 'delegation_revoked');
+      return { id, token, wallet: this.address, policy: grant.policy };
+    });
   }
   private updateBudget(requestId: string, kind: string, input: unknown, perform: () => void) {
     this.mutate(() => {
@@ -201,8 +235,12 @@ export class DelegatedWallet {
   }
   /** Trusted profiles validate the complete purpose-bound message before calling this method. */
   signMessage(message: string) { return this.account.signMessage({ message }); }
+  private assertPurchaseContinuing(job: string) {
+    requireThat(!this.store.db.prepare('SELECT task_id FROM runtime_purchase_stops WHERE task_id=?').get(job), 'purchase_stopped');
+  }
   async authorize(job: string, delegation: string, termsHash: string, requirement: unknown, path: string): Promise<NonNullable<Reservation['payment']>> {
     uuid.parse(job); digest.parse(termsHash);
+    this.assertPurchaseContinuing(job);
     const req = requirementsSchema.parse(requirement); atomic.parse(req.amount);
     const parts = path.split('/');
     requireThat(path === `/v1/work-tickets/${uuid.parse(parts[3])}/checkout` || parts[2] === 'merchants' && path === `/v1/merchants/${uuid.parse(parts[3])}/offers/${uuid.parse(parts[5])}/checkout`, 'payment_resource_mismatch');
@@ -214,6 +252,7 @@ export class DelegatedWallet {
     this.assertActive(delegation);
     const balance = await this.chain.balance(this.address);
     const r = this.mutate(() => {
+      this.assertPurchaseContinuing(job);
       const p = this.assertActive(delegation), total = this.totals(), own = this.totals(delegation);
       requireThat((!p.payee || req.payTo.toLowerCase() === p.payee.toLowerCase()) && req.asset.toLowerCase() === USDC.toLowerCase() &&
         (!p.maxPerPaymentUSDC || BigInt(req.amount) <= toAtomic(p.maxPerPaymentUSDC)), 'payment_outside_delegation');
@@ -226,9 +265,10 @@ export class DelegatedWallet {
       const now = Math.floor(this.clock() / 1000);
       const saved: Reservation = { job, delegation, termsHash, resource: this.origin + path, amount: req.amount, status: 'reserved', payment: null, transaction: null,
         authorization: { from: this.address, to: req.payTo, value: req.amount, validAfter: String(now - 60), validBefore: String(now + 299), nonce: '0x' + randomBytes(32).toString('hex') } };
-      this.save(saved); return saved;
+      this.save(saved); this.store.db.prepare('INSERT OR IGNORE INTO purchase_ledger_times VALUES(?,?)').run(job,this.clock()); return saved;
     });
     // The persisted nonce is reused if the process dies during signing. Nothing has left this process yet.
+    this.assertPurchaseContinuing(job);
     this.assertActive(delegation);
     const a = r.authorization;
     requireThat(Number(a.validBefore) * 1000 > this.clock(), 'authorization_expired_recovery_required');
@@ -236,6 +276,7 @@ export class DelegatedWallet {
       message: { from: a.from as Hex, to: a.to as Hex, value: BigInt(a.value), validAfter: BigInt(a.validAfter), validBefore: BigInt(a.validBefore), nonce: a.nonce as Hex } });
     const payment: NonNullable<Reservation['payment']> = { x402Version: 2, resource: { url: this.origin + path }, accepted: req, payload: { signature: sig, authorization: a } };
     this.mutate(() => {
+      this.assertPurchaseContinuing(job);
       this.assertActive(delegation);
       const current = this.reservation(job)!; requireThat(canonical(current.authorization) === canonical(a), 'authorization_changed');
       if (!current.payment) this.save({ ...current, status: 'signed', payment });

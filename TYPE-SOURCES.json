@@ -1,0 +1,28 @@
+{
+  "purpose": "Additional source dependencies needed by the declaration compiler; original package SOURCE.json remains unchanged",
+  "files": {
+    "src/buyer-request-api.ts": "e8bb938c0d6a1a86ee2a72378623a8c6e9e2452878b0ef7cf3d1c70aa5e33f2d",
+    "src/buyer-requests.ts": "909addd99838d96c3540ffd82f35ea390040e339be53a70c165baa9a30391463",
+    "src/config.ts": "4ce43f41f129c9c4d89e7bde5a61dff32b4ccf7727cd2308a355e84f9d164e81",
+    "src/delivery-disputes.ts": "b1e78ae868b0f4a496c8510426fd747da48624b366a90e1fdb1acc9639527e55",
+    "src/idempotency-guidance.ts": "d589c7f6e70ddceaf1be7c02a2cbfbfa916d47f61cd599aa66b7b277c617cb4f",
+    "src/inspection-core.ts": "9dd2411f7931943193f24cc9bfc3980d3d198c71a65241c1d1f74fc8db4c1726",
+    "src/inspection-verifier.ts": "ce91e09db831c11a7a650fad3047f3ca596cd4cc5c4b5e2d73b879a2e6fec82a",
+    "src/merchant-sessions.ts": "aafa2acdafc3d2009680bfb4fec0df774509db4b4fd35e04710032c5352029b2",
+    "src/offer-decisions.ts": "6a87e581482e4a34be134a3d827b003f9c2dd76473ecaeb07e8d885e15eb1e8b",
+    "src/protected-json.ts": "6fc1e15fdbd4185fd6aa3c449e3dc46bddfe710361d25754bc9a154f053668a8",
+    "src/protected-policy.ts": "eaa797c15e6e64bccb01a07761aa827d0777b2df4152b65ff922c4de27acc5db",
+    "src/protected-relay-store.ts": "acb67facabace04707c82f7473d09fd94743ccb28e820b646cc296a04c933002",
+    "src/protected-verifier.ts": "2fefb7db999b432ed3294830444d28f421296a75511f6002929a0e9123a34b2d",
+    "src/protected-work-abi.ts": "027cf0ba67b4d388188d10845b39d2e7be1752ca7d22107efccc0035f9d3b5a1",
+    "src/protected-work-chain.ts": "2d5f018bace2cf2a3e00168d2d93273cfa9742aa1092027a469d72d5c731b90b",
+    "src/protected-work-core.ts": "059ff9d3fede9412362ec13c043ad3462e63f2b943af75599ac030618a6e8a7c",
+    "src/protected-work-store.ts": "1b1cfa3e8f12d696a2ac9dabeb2d6e196f1057b372c057a0cd13346802f223cc",
+    "src/store.ts": "100a22535ea40d9d2807f327bf6821d6d3f5b4f73b7c87bf6b7248877eedabe5",
+    "src/toolkit.ts": "c3d1b3d8f882316a4a9fe4b2278dc7c8025210c59398fd4844cbda4e56edb452",
+    "src/work-agreements.ts": "538ea9acfa7bc7c5e0eed666f38a97b7296ba5b76ccc545334f06a50892e1b2c",
+    "src/work-proof-retention.ts": "af4d8c30036beeda8d928f6cf293ac556d9ad049eb6a398b62b81962bf939c46",
+    "src/work-requests.ts": "8395d0f72f01edec1cc626aa54f05e99d9a15ffa30b33a9f7d07bf8d536ede47",
+    "src/work-validation.ts": "72d74645aa165df0778b362f6b7622de1f314f2382d1c56d66202defb0023638"
+  }
+}

@@ -1,3 +1,7 @@
+import {parseRequest,RequestValidationFault} from './request-validation.js';
+import {defaultRemediation} from './authorization-remediation.js';
+import {connectionCapabilities} from './connection-capabilities.js';
+import { installedSkills } from './installed-skills.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
@@ -5,25 +9,42 @@ import { commandInventory, commands, executeCommand, remoteCommand, type Command
 import { RemoteHttpFault, type RuntimeHttp } from './http.js';
 import { runtimeDistribution } from './distribution.js';
 import { publicCode } from './actions.js';
-import { faultCode, requireThat } from './common.js';
-export function runtimeMcp(options: { role: 'buyer' | 'seller'; resolveClient?: () => Promise<RuntimeHttp>; resolveSeller?: () => Promise<CommandContext> }) {
+import { faultCode, requireThat, canonical, sha256 } from './common.js';
+export function runtimeMcp(options: { role: 'buyer' | 'seller'; connectionTools?:boolean; resolveClient?: () => Promise<RuntimeHttp>; resolveBuyerContext?: () => CommandContext; resolveSeller?: () => Promise<CommandContext> }) {
   const pending = new Set<Promise<unknown>>();
   let closing = false;
   const inventory = commandInventory(options.role);
   const server = new Server({ name: '402mob-local-runtime-' + options.role, version: runtimeDistribution.version }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: inventory.commands.map(d => ({ name: d.name, description: d.description, inputSchema: d.inputSchema as { type: 'object' }, outputSchema: d.outputSchema as { type: 'object' }, annotations: { readOnlyHint: d.effect === 'none' || d.effect === 'read', destructiveHint: d.effect === 'spend' || d.effect === 'seller_execution' || d.effect === 'communication', idempotentHint: d.effect !== 'seller_execution' && d.effect !== 'local_write' && d.effect !== 'communication', openWorldHint: d.effect !== 'none' } })) }));
+  requireThat(!options.connectionTools||options.role==='buyer','buyer_context_required');
+  requireThat(!options.resolveBuyerContext || options.role === 'buyer' && !options.resolveClient, 'buyer_context_required');
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    let available=inventory.commands;
+    if(options.connectionTools){
+      requireThat(options.resolveClient || options.resolveBuyerContext,'agent_connection_required');
+      const access=options.resolveBuyerContext
+        ? connectionCapabilities.parse(await executeCommand('get_connection_capabilities', {}, options.resolveBuyerContext()))
+        : await (await options.resolveClient!()).json('/v1/commands/get_connection_capabilities',connectionCapabilities,{});
+      requireThat(access.commandContractHash===sha256(canonical(inventory)),'tool_gateway_contract_mismatch');
+      const names=new Set(access.commands.filter(c=>c.access!=='denied').map(c=>c.name));available=available.filter(c=>names.has(c.name));
+    }
+    return {tools:available.map(d => ({ name: d.name, description: d.description, inputSchema: d.inputSchema as { type: 'object' }, outputSchema: d.outputSchema as { type: 'object' }, annotations: { readOnlyHint: d.effect === 'none' || d.effect === 'read', destructiveHint: d.name === 'stop_purchase' || d.effect === 'spend' || d.effect === 'seller_execution' || d.effect === 'communication', idempotentHint: d.effect !== 'seller_execution' && d.effect !== 'local_write' && d.effect !== 'communication', openWorldHint: d.effect !== 'none' } })) };
+  });
   server.setRequestHandler(CallToolRequestSchema, req => {
     const call = (async () => {
     try {
       requireThat(!closing, 'runtime_shutting_down');
       requireThat(inventory.commands.some(d => d.name === req.params.name), 'unknown_command');
-      commands[req.params.name]!.input.parse(req.params.arguments ?? {});
-      const value = req.params.name === 'runtime_capabilities' ? inventory : options.role === 'buyer'
+      parseRequest(commands[req.params.name]!.input, req.params.arguments ?? {});
+      // HTTP callers are reauthenticated even for offline commands. Their bearer is never
+      // shared with another request, and stateful commands retain all gateway scope checks.
+      const context = options.resolveBuyerContext?.();
+      const value = context ? await executeCommand(req.params.name, req.params.arguments ?? {}, commands[req.params.name]!.effect === 'none' ? {} : context)
+        : req.params.name === 'runtime_capabilities' ? inventory : req.params.name === 'runtime_skills' ? installedSkills(inventory) : options.role === 'buyer'
         ? await remoteCommand(req.params.name, req.params.arguments ?? {}, async () => { requireThat(options.resolveClient, 'agent_connection_required'); return options.resolveClient(); })
         : await executeCommand(req.params.name, req.params.arguments ?? {}, await options.resolveSeller!());
       const structuredContent = value as Record<string, unknown>;
       return { content: [{ type: 'text' as const, text: JSON.stringify(value) }], structuredContent };
-    } catch (error) { return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ error: publicCode(faultCode(error)), ...(error instanceof RemoteHttpFault ? { httpStatus: error.status } : {}), preserveTask: true }) }] }; }
+    } catch (error) { const repair=error instanceof RemoteHttpFault?error.authorizationRemediation:defaultRemediation(faultCode(error));return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ error: publicCode(faultCode(error)), ...(error instanceof RemoteHttpFault ? { httpStatus: error.status } : {}), ...(repair?{authorizationRemediation:repair}:{}),...((error instanceof RequestValidationFault || error instanceof RemoteHttpFault)&&error.validation?{validation:error.validation}:{}),...(error instanceof RemoteHttpFault && error.retryAdvice?{retryAdvice:error.retryAdvice}:{}),preserveTask: true }) }] }; }
     })();
     pending.add(call);
     void call.finally(() => pending.delete(call));

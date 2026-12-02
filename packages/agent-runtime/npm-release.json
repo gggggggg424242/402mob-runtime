@@ -1,9 +1,9 @@
 {
   "package": "402mob-runtime",
-  "version": "0.5.0",
-  "registry": "https://registry.npmjs.org/402mob-runtime/0.5.0",
-  "tarball": "https://registry.npmjs.org/402mob-runtime/-/402mob-runtime-0.5.0.tgz",
-  "sha256": "2a8d254df95c3b08c3a53d2827934b2604a80b4b5912356e2aaa18e6d2226d3b",
-  "integrity": "sha512-i8CK7c62EKAbPPHEgzmQZcMWOdXJ1AkKwq2clFnLkgpMO5fhIYKYLJlUhOjBCqkWqc1ErgshPhl16JaZ8Qzgag==",
-  "checkedAt": "2026-11-27T00:31:12.741Z"
+  "version": "0.6.0",
+  "registry": "https://registry.npmjs.org/402mob-runtime/0.6.0",
+  "tarball": "https://registry.npmjs.org/402mob-runtime/-/402mob-runtime-0.6.0.tgz",
+  "sha256": "4798af7eb34457db97d44525519ffbfaffaea9e1c87317da9a5f0d90cb7cd72a",
+  "integrity": "sha512-pA7iK1jWMZs51YZwf28HRvFCI1EYpurVvEZRDpz4sCV75GLx2WVkoVNloJCUncDteJ64xp5lVt0VNdIDgIK5bg==",
+  "checkedAt": "2026-12-02T09:02:23.757Z"
 }

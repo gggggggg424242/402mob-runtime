@@ -1,4 +1,7 @@
+import {randomUUID} from 'node:crypto';
+import {retryNotBefore,type RetryAdvice} from './retry-advice.js';
 import {adapterId,serviceAdapter,checkAdapterNegotiation} from './service-adapters.js';
+import {SellerLedger} from './seller-ledger.js';
 import { z } from 'zod';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { Hex } from 'viem';
@@ -75,10 +78,21 @@ export class SellerRuntime implements Profile {
   constructor(readonly store: RuntimeStore, readonly chain: ChainReader, fetcher: typeof fetch = fetch, readonly clock = Date.now, readonly model?: ModelGate) {
     requireThat(store.kind === 'seller', 'wrong_runtime_kind'); this.config = sellerConfig.parse(store.require('seller'));
     requireThat(this.config.apiKey && this.config.merchantId, 'seller_enrollment_required');
-    this.core = new RuntimeCore(store, clock); this.http = new RuntimeHttp(this.config.origin, fetcher, this.config.apiKey);
+    this.core = new RuntimeCore(store, clock); this.http = new RuntimeHttp(this.config.origin, fetcher, this.config.apiKey, clock);
     this.address = privateKeyToAccount(this.config.privateKey as Hex).address;
   }
-  discoveryStatus() { return this.store.get<{ error: string; nextAt: number } | null>('seller-feed-error') ?? null; }
+  discoveryStatus() { return this.store.get<{ error: string; nextAt: number; failures?: number; stopped?: boolean; retryAdvice?: RetryAdvice } | null>('seller-feed-error') ?? null; }
+  /** Owner-only intervention; agents cannot reset a discovery circuit or its server cooldown. */
+  retryDiscovery() {
+    this.store.transaction(() => {
+      const failure = this.discoveryStatus(); requireThat(failure?.stopped, 'discovery_not_stopped');
+      requireThat((this.store.get<{until:number}>('seller-feed-lease')?.until ?? 0) <= this.clock(), 'job_still_running');
+      requireThat(retryNotBefore(failure.retryAdvice) <= this.clock(), 'retry_not_due');
+      // Resume eligibility is not evidence of a successful feed observation.
+      this.store.put('seller-feed-error', {error:failure.error,nextAt:this.clock(),failures:0,stopped:false});
+    });
+    return this.discoveryObservation();
+  }
   private async discover() {
     // Commit event cursor only with all referenced jobs; admission failure never discards events.
     for (let i = 0; i < 10; i++) {
@@ -111,14 +125,18 @@ export class SellerRuntime implements Profile {
             .run(canonical({ stage: 'done', ownsClaim: false }), id, row.revision!, this.clock());
           if (changed.changes) { this.store.db.prepare('DELETE FROM seller_slots WHERE job=?').run(id); this.core.event(id, 'transition', 'expired_unpaid_commitment_released'); }
         });
-      } catch { /* An unavailable or ambiguous commitment still occupies its slot. */ }
+      } catch (error) {
+        // Maintenance cannot release a slot on uncertainty, nor ignore an explicit server delay.
+        if (error instanceof RemoteHttpFault && error.retryAdvice) this.store.put(key,
+          error.retryAdvice.headerStatus === 'excessive' && !error.retryAdvice.notBefore ? Number.MAX_SAFE_INTEGER : Math.max(this.clock() + 60000, retryNotBefore(error.retryAdvice)));
+      }
     }
   }
   discoveryObservation() {
     const failure = this.discoveryStatus();
     const observedAt = this.store.get<number>('seller-feed-observed-at') ?? null;
     return { status: failure ? 'error' as const : observedAt === null ? 'not_observed' as const : 'ok' as const,
-      error: failure?.error ?? null, observedAt, retryAt: failure?.nextAt ?? null };
+      error: failure?.error ?? null, observedAt, retryAt: failure?.stopped ? null : failure?.nextAt ?? null, stopped: failure?.stopped ?? false, ...(failure?.retryAdvice ? {retryAdvice: failure.retryAdvice} : {}) };
   }
   async sync() { return (await this.syncWithStatus()).tasks; }
   async syncWithStatus() {
@@ -126,11 +144,28 @@ export class SellerRuntime implements Profile {
     // Finish known commitments even when discovery is offline or the journal cannot admit new jobs.
     for (const job of this.core.active(this.name)) { visited.add(job.id); results.push(await this.core.tick(job.id, this)); }
     await this.releaseExpiredSlots();
-    const attempted = (this.discoveryStatus()?.nextAt ?? 0) <= this.clock();
+    const lease = randomUUID();
+    const attempted = this.store.transaction(() => {
+      const previous = this.discoveryStatus(), active = this.store.get<{id:string;until:number} | null>('seller-feed-lease');
+      if (previous?.stopped || (previous?.nextAt ?? 0) > this.clock() || (active?.until ?? 0) > this.clock()) return false;
+      // At most ten 15-second requests per pass; a crash releases the feed after three minutes.
+      this.store.put('seller-feed-lease', {id:lease, until:this.clock()+180000}); return true;
+    });
     if (attempted) {
-      try { await this.discover(); this.store.put('seller-feed-error', null); }
-      catch (error) { this.store.put('seller-feed-error', { error: faultCode(error), nextAt: this.clock() + 60000 }); }
-      this.store.put('seller-feed-observed-at', this.clock());
+      let failure: ReturnType<SellerRuntime['discoveryStatus']> = null;
+      try { await this.discover(); }
+      catch (error) {
+        const advice = error instanceof RemoteHttpFault ? error.retryAdvice : undefined, failures = (this.discoveryStatus()?.failures ?? 0) + 1;
+        failure = { error: faultCode(error), failures,
+          stopped: Boolean(advice && (!advice.automaticRetryAllowed || failures >= 4)),
+          nextAt: Math.max(this.clock() + 60000, retryNotBefore(advice)), ...(advice ? {retryAdvice: advice} : {}) };
+      }
+      this.store.transaction(() => {
+        const active = this.store.get<{id:string;until:number} | null>('seller-feed-lease');
+        if (active?.id !== lease) return;
+        if (active.until > this.clock()) { this.store.put('seller-feed-error', failure); this.store.put('seller-feed-observed-at', this.clock()); }
+        this.store.put('seller-feed-lease', null);
+      });
     }
     for (const job of this.core.active(this.name)) if (!visited.has(job.id)) results.push(await this.core.tick(job.id, this));
     return { tasks: results.map(j => ({ id: j.id, status: j.status, error: j.error, stage: sellerState.parse(j.state).stage })), discovery: { ...this.discoveryObservation(), attempted } };
@@ -149,6 +184,7 @@ export class SellerRuntime implements Profile {
     if(t.negotiation){checkAdapterNegotiation(t.negotiation,t.buyer,t.merchantId,this.config.priceUSDC,adapter);requireThat(t.negotiation.payTo.toLowerCase()===this.address.toLowerCase(),'negotiation_payout_mismatch');}
     requireThat(sha256(canonical(t.input)) === t.inputHash, 'input_integrity_mismatch');
     if (t.quote) requireThat(quoteHash(t) === t.quote.termsHash && t.quote.amountAtomic === String(toAtomic(this.config.priceUSDC)) && t.quote.deliverable === adapter.deliverable && t.quote.contentType === 'application/json', 'seller_quote_changed');
+    if (t.quote) new SellerLedger(this).observeQuote(t);
     if (s.stage === 'inspect') {
       if (this.model && !await this.model.admit(c, { role: 'seller', capability: adapter.id, input: t.input, priceUSDC: this.config.priceUSDC })) return { state: s, status: 'rejected' };
       const attempted = this.store.db.prepare("SELECT key FROM actions WHERE job=? AND key='claim'").get(id);
@@ -196,10 +232,8 @@ export class SellerRuntime implements Profile {
       requireThat(t.quote && t.payment.operationId && t.payment.transaction, 'funding_reference_missing');
       // An authenticated service state is not the only funding check: inspect Base's matching transfer.
       await this.chain.confirmTransfer({ transaction: t.payment.transaction, from: t.buyer, to: this.address, amount: t.quote.amountAtomic });
-      this.store.transaction(() => {
-        const key = 'seller-payment:' + t.payment.transaction, prior = this.store.get<string>(key);
-        requireThat(!prior || prior === id, 'payment_reused_for_other_work'); this.store.put(key, id);
-      });
+      c.assertLease();
+      new SellerLedger(this).recordFunding(t);
       const executed = await c.effect('execute', { inputHash: t.inputHash, transaction: t.payment.transaction }, 'safe', async () => adapter.output.parse(adapter.execute(t.input)));
       const output = JSON.parse(canonical(executed)) as unknown;
       return { state: { ...s, stage: 'deliver', operationId: t.payment.operationId, transaction: t.payment.transaction, quoteTermsHash: t.quote.termsHash, ...(t.negotiation ? { negotiationId: t.negotiation.reference.negotiationId, acceptedRevision: t.negotiation.reference.acceptedRevision, negotiationTermsHash: t.negotiation.reference.termsHash } : {}), output, outputHash: sha256(JSON.stringify(output)) } };

@@ -1,11 +1,11 @@
 {
   "package": "402mob-runtime",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "distribution": "npm_and_standalone_archive",
   "npmPublished": true,
-  "download": "https://evidence.contact/downloads/402mob-runtime-0.5.0.tgz",
-  "sha256": "2a8d254df95c3b08c3a53d2827934b2604a80b4b5912356e2aaa18e6d2226d3b",
-  "bytes": 947457,
+  "download": "https://evidence.contact/downloads/402mob-runtime-0.6.0.tgz",
+  "sha256": "4798af7eb34457db97d44525519ffbfaffaea9e1c87317da9a5f0d90cb7cd72a",
+  "bytes": 1334339,
   "entrypoint": "402mob-runtime",
   "standaloneEntrypoint": "package/bin/402mob-runtime",
   "registryRequiredForArchive": false,
@@ -22,7 +22,10 @@
     "bin/402mob-runtime",
     "checks/block-network.cjs",
     "checks/recovery.mjs",
+    "dist/runtime/agent-tools.d.ts",
+    "dist/runtime/agent-tools.js",
     "dist/runtime/cli.js",
+    "guides/prepared-exchange.md",
     "package.json",
     "public/wallet/app.js",
     "public/wallet/browser-wallet.js",
@@ -32,6 +35,11 @@
     "public/wallet/style.css"
   ],
   "bundledDependencies": [
+    {
+      "name": "@hono/node-server",
+      "version": "2.1.5",
+      "license": "MIT"
+    },
     {
       "name": "@modelcontextprotocol/sdk",
       "version": "1.32.2",
@@ -110,6 +118,11 @@
     {
       "name": "content-type",
       "version": "2.1.0",
+      "license": "MIT"
+    },
+    {
+      "name": "content-type",
+      "version": "1.0.5",
       "license": "MIT"
     },
     {
@@ -230,6 +243,11 @@
     {
       "name": "hasown",
       "version": "2.0.4",
+      "license": "MIT"
+    },
+    {
+      "name": "hono",
+      "version": "4.13.14",
       "license": "MIT"
     },
     {

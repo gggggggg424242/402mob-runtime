@@ -16,7 +16,7 @@ export const webSessionInput = z.object({ code: z.string().regex(/^mobpair_[0-9a
 export const webSession = z.object({ token: z.string().regex(/^mobowner_[0-9a-f]{64}$/), expiresAt: date }).strict();
 export const webCredential = z.object({ id: uuid, token: z.string().regex(/^mobrt_[0-9a-f]{64}$/), wallet: address,
   policy: delegationPolicy, gateway: z.string().url() }).strict();
-export const webDelegation = walletStatus.extend({ id: uuid, state: z.enum(['active', 'expired', 'revoked']), credentialRecoverable: z.boolean().describe('True for a non-revoked credential with owner recovery support. Recovery preserves expiry; an expired credential can only access existing jobs. Legacy random CLI credentials and revoked credentials are not recoverable.') }).strict();
+export const webDelegation = walletStatus.extend({ id: uuid, state: z.enum(['active', 'expired', 'revoked']), credentialRecoverable: z.boolean().describe('True for a non-revoked credential with owner recovery support. Returns the current token after owner CLI rotation. Recovery preserves expiry; an expired credential can only access existing jobs. Unrotated legacy random CLI credentials and revoked credentials are not recoverable.') }).strict();
 export const webActivity = buyerView.omit({ result: true, resultBase64: true }).extend({ delegationId: uuid }).strict();
 export const webState = z.object({ initialized: z.boolean(), serviceOrigin: z.string().url(), agentGateway: z.string().url(),
   wallet: walletStatus.nullable(), walletLimitUSDC: amount.nullable(), delegations: z.array(webDelegation).max(1000), activity: z.array(webActivity).max(50) }).strict();
@@ -90,7 +90,7 @@ export function walletWebOpenApi() {
       '/api/logout': { post: post('logoutOwnerBrowser', 'Empty', 'Ok') }, '/api/state': { get: get('ownerWalletState', 'State') },
       '/api/wallet': { post: post('createOwnerWallet', 'WalletCreate', 'State') }, '/api/wallet/limit': { post: post('updateWalletSpendingLimit', 'WalletLimitUpdate', 'State') }, '/api/balance': { get: get('ownerUsdcBalance', 'Balance') },
       '/api/merchants/{id}': { parameters: id, get: get('inspectDelegationMerchant', 'Merchant') },
-      '/api/delegations': { post: { ...post('createOrRecoverDelegation', 'DelegationCreate', 'Credential'), description: 'Persist requestId before submission. Exact retries return the same credential; changed policy conflicts. Revoked credentials cannot be recovered. Name is the only required policy field; omitted maxTotalUSDC permits available wallet funds including later deposits.' } },
+      '/api/delegations': { post: { ...post('createOrRecoverDelegation', 'DelegationCreate', 'Credential'), description: 'Persist requestId before submission. Exact retries return the current credential for the same delegation, including after owner CLI token rotation; changed policy conflicts. Revoked credentials cannot be recovered. Name is the only required policy field; omitted maxTotalUSDC permits available wallet funds including later deposits.' } },
       '/api/delegations/{id}/allocation': { parameters: id, post: post('increaseAgentAllocation', 'AllocationUpdate', 'State') },
       '/api/delegations/{id}/credential': { parameters: id, post: post('recoverAgentCredential', 'Empty', 'Credential') },
       '/api/delegations/{id}/revoke': { parameters: id, post: post('revokeAgentSpending', 'Empty', 'State') },

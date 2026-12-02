@@ -1,3 +1,5 @@
+import {runRecurringDue} from './recurring.js';
+import {runNotificationPass} from './notifications.js';
 import { z } from 'zod';
 import type { ChainReader } from './chain.js';
 import { RuntimeStore } from './store.js';
@@ -65,5 +67,5 @@ export class WalletWebService {
     requireThat(response.merchant.id === id, 'merchant_identity_mismatch');
     return webMerchant.parse({ id: response.merchant.id, name: response.merchant.name, payoutAddress: response.merchant.payoutAddress });
   }
-  async tick() { if (this.runtime) for (const job of this.runtime.core.active(this.runtime.name)) await this.runtime.tick(job.id); }
+  async tick() { if (this.runtime) { await runRecurringDue(this.runtime); for (const job of this.runtime.core.active(this.runtime.name)) await this.runtime.tick(job.id); await runNotificationPass(this.runtime); } }
 }

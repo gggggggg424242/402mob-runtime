@@ -44,7 +44,21 @@
     "docs:routes:check": "node scripts/build-business-routes.mjs --check && node --import tsx scripts/update-business-route-references.ts --check",
     "docs:conformance": "node --import tsx scripts/update-route-conformance.ts",
     "test:route-conformance": "node --import tsx scripts/check-route-conformance.ts",
-    "pilot:distribution": "node scripts/run-distribution-pilot.mjs"
+    "pilot:distribution": "node scripts/run-distribution-pilot.mjs",
+    "practice:exchange": "node --import tsx scripts/practice-exchange.ts",
+    "runtime:prepare-release": "node scripts/prepare-runtime-release.mjs",
+    "test:runtime-mastra": "npm test --prefix packages/runtime-mastra",
+    "docs:browser-checkout": "node --import tsx scripts/update-browser-checkout.ts",
+    "docs:browser-checkout:check": "node --import tsx scripts/update-browser-checkout.ts --check",
+    "readiness:lab": "node --import tsx scripts/readiness-lab.ts",
+    "test:readiness-lab": "node --import tsx --import ./tests/bootstrap.ts --test --test-timeout=60000 tests/readiness-lab.test.ts",
+    "docs:readiness-lab": "node --import tsx scripts/update-readiness-lab.ts",
+    "docs:readiness-lab:check": "node --import tsx scripts/update-readiness-lab.ts --check",
+    "runtime:wakeup": "node --import tsx scripts/runtime-wakeup.ts",
+    "test:runtime-wakeup": "node --import tsx --import ./tests/bootstrap.ts --test --test-timeout=30000 tests/runtime-wakeup.test.ts",
+    "docs:runtime-wakeup": "node --import tsx scripts/update-runtime-wakeup.ts",
+    "docs:runtime-wakeup:check": "node --import tsx scripts/update-runtime-wakeup.ts --check",
+    "test:prepared-exchange": "node --import tsx --import ./tests/bootstrap.ts --test --test-timeout=30000 tests/runtime.test.ts tests/runtime-intents.test.ts tests/runtime-catalog.test.ts tests/runtime-result-retrieval.test.ts tests/runtime-exchange-guide.test.ts tests/runtime-observers.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
